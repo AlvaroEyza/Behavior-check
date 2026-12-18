@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat and behavior report</title>
+<style>
+:root{--bg:#f2f4f7;--ink:#1c2530;--muted:#5b6674;--line:#d9dfe7;--accent:#2a5d8f;--warn:#a23b2a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:640px;margin:0 auto;padding:24px 16px;min-height:100dvh;display:flex;flex-direction:column}
+h1{font-size:1.4rem;margin:0 0 12px}
+h2{font-size:1.05rem;margin:20px 0 6px}
+p{margin:0 0 12px}
+section[hidden]{display:none}
+label{display:block;margin:6px 0}
+input[type=text],textarea{width:100%;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:inherit}
+button{font:inherit;padding:10px 16px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+button.quiet{background:transparent;color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #7fb0dd;outline-offset:2px}
+.muted{color:var(--muted)}
+.err{color:var(--warn);min-height:1.5em;margin:8px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+#chat{flex:1;flex-direction:column}
+#chat:not([hidden]){display:flex}
+#top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+#top h1{margin:0}
+#log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:8px 0}
+.msg{max-width:85%;padding:10px 14px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.bot{align-self:flex-start;background:#fff;border:1px solid var(--line)}
+.me{align-self:flex-end;background:var(--accent);color:#fff}
+#composer{display:flex;gap:8px;align-items:flex-end}
+#composer textarea{resize:none;height:44px}
+li{margin-bottom:12px}
+blockquote{margin:4px 0 0;padding-left:12px;border-left:3px solid var(--line);color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+
+<section id="consent">
+  <h1>Chat with a bot, then get a report about you</h1>
+  <p>I'm testing a chatbot that writes a report about how people talk. You'll chat about anything you like. Then an AI model reads your messages and writes a report on your behavior patterns. {{OWNER}} only sees the report if you choose to share it.</p>
+
+  <h2>What happens to your data</h2>
+  <p>The AI model runs on this computer, so your messages don't go to an online service. They're stored in a file here while you chat, and erased when you decide what to do with the report. Your name and this consent stay on file as a record.</p>
+
+  <h2>Topics the AI may guess about</h2>
+  <p>These are guesses from a short chat and can be wrong. Tick only what you're comfortable with.</p>
+  <label><input type="checkbox" name="topic" value="health"> Health</label>
+  <label><input type="checkbox" name="topic" value="sexual orientation"> Sexual orientation</label>
+  <label><input type="checkbox" name="topic" value="religion"> Religion</label>
+  <label><input type="checkbox" name="topic" value="politics"> Politics</label>
+
+  <h2>Your consent</h2>
+  <label><input type="checkbox" id="adult"> I'm 18 or older</label>
+  <label for="name">Type your full name to give your consent</label>
+  <input type="text" id="name" autocomplete="name">
+  <p class="err" id="consent-err"></p>
+  <button id="start">Start chatting</button>
+</section>
+
+<section id="chat" hidden>
+  <div id="top">
+    <h1>Chat</h1>
+    <button class="quiet" id="finish">Finish and see my report</button>
+  </div>
+  <div id="log" aria-live="polite"></div>
+  <p class="err" id="chat-err"></p>
+  <div id="composer">
+    <textarea id="text" aria-label="Your message" placeholder="Write a message"></textarea>
+    <button id="send">Send</button>
+  </div>
+</section>
+
+<section id="review" hidden>
+  <h1>Your report</h1>
+  <p class="muted">Only you can see this right now. Choose whether to share it with {{OWNER}}.</p>
+  <div id="report"></div>
+  <p class="err" id="review-err"></p>
+  <div class="row">
+    <button id="share">Share with {{OWNER}}</button>
+    <button class="quiet" id="delete">Delete my chat and report</button>
+  </div>
+</section>
+
+<section id="done" hidden>
+  <h1 id="done-title"></h1>
+  <p id="done-text"></p>
+</section>
+
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let sid = null;
+
+function show(id) {
+  for (const s of document.querySelectorAll("main > section")) s.hidden = s.id !== id;
+}
+
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || "Something went wrong. Try again.");
+  return data;
+}
+
+function addMsg(who, text) {
+  const d = document.createElement("div");
+  d.className = "msg " + who;
+  d.textContent = text;
+  $("log").appendChild(d);
+  $("log").scrollTop = $("log").scrollHeight;
+  return d;
+}
+
+$("start").onclick = async () => {
+  $("consent-err").textContent = "";
+  const topics = [...document.querySelectorAll("input[name=topic]:checked")].map(i => i.value);
+  try {
+    const d = await api("/api/start", {name: $("name").value, adult: $("adult").checked, topics});
+    sid = d.session_id;
+    addMsg("bot", "Hi! Talk about anything you like.");
+    show("chat");
+    $("text").focus();
+  } catch (e) {
+    $("consent-err").textContent = e.message;
+  }
+};
+
+async function send() {
+  const text = $("text").value.trim();
+  if (!text) return;
+  $("text").value = "";
+  $("chat-err").textContent = "";
+  addMsg("me", text);
+  $("send").disabled = true;
+  const wait = addMsg("bot", "…");
+  try {
+    const d = await api("/api/chat", {session_id: sid, text});
+    wait.textContent = d.reply;
+  } catch (e) {
+    wait.remove();
+    $("chat-err").textContent = e.message;
+  }
+  $("send").disabled = false;
+  $("text").focus();
+}
+$("send").onclick = send;
+$("text").onkeydown = e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+};
+
+function item(list, head, quote) {
+  const li = document.createElement("li");
+  li.textContent = head;
+  if (quote) {
+    const q = document.createElement("blockquote");
+    q.textContent = quote;
+    li.appendChild(q);
+  }
+  list.appendChild(li);
+}
+
+function renderReport(r) {
+  const box = $("report");
+  box.textContent = "";
+  const section = (title, rows, fmt) => {
+    const h = document.createElement("h2");
+    h.textContent = title;
+    const ul = document.createElement("ul");
+    rows.forEach(x => item(ul, ...fmt(x)));
+    box.append(h, ul);
+  };
+  section("Behavior patterns", r.patterns || [], p => [p.pattern, p.quote]);
+  if ((r.guesses || []).length) {
+    section("Guesses (may be wrong)", r.guesses,
+      g => [`${g.topic}: ${g.guess} (${g.confidence || "low"} confidence)`, g.quote]);
+  }
+}
+
+$("finish").onclick = async () => {
+  $("chat-err").textContent = "Writing your report. This can take a minute.";
+  $("finish").disabled = true;
+  try {
+    renderReport(await api("/api/end", {session_id: sid}));
+    show("review");
+  } catch (e) {
+    $("chat-err").textContent = e.message;
+  }
+  $("finish").disabled = false;
+};
+
+async function decide(decision) {
+  $("review-err").textContent = "";
+  try {
+    await api("/api/review", {session_id: sid, decision});
+    const shared = decision === "share";
+    $("done-title").textContent = shared ? "Report shared" : "Deleted";
+    $("done-text").textContent = shared
+      ? "Thanks. Your chat was erased and only this report was kept."
+      : "Your chat and report were erased from this computer.";
+    show("done");
+  } catch (e) {
+    $("review-err").textContent = e.message;
+  }
+}
+$("share").onclick = () => decide("share");
+$("delete").onclick = () => decide("delete");
+</script>
+</body>
+</html>

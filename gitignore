@@ -1,0 +1,9 @@
+# Participant data: never commit
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
